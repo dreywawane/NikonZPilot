@@ -3,76 +3,100 @@ package com.example.nikonzpilot
 import android.content.Context
 import android.hardware.usb.UsbDevice
 import android.util.Log
-import kotlinx.coroutines.flow.StateFlow
+import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableStateOf
+import kotlinx.coroutines.*
 
-object NikonCameraManager {
+class NikonCameraManager {
 
-    private const val TAG = "NikonZPilot"
+    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
-    // =========================================================
-    // STATE
-    // =========================================================
+    // ---------------------------
+    // CONNECTION STATE
+    // ---------------------------
+    private val _connectionState = mutableStateOf(ConnectionState.DISCONNECTED)
+    val connectionState: State<ConnectionState> = _connectionState
 
-    private var connected = false
+    // ---------------------------
+    // LOGS (FIX COMPILATION ERROR)
+    // ---------------------------
+    private val _logs = mutableStateOf<List<String>>(emptyList())
+    val logs: State<List<String>> = _logs
 
-    // =========================================================
-    // CONNECTOR SINGLETON
-    // =========================================================
+    // ---------------------------
+    // STATS (FIX COMPILATION ERROR)
+    // ---------------------------
+    private val _connectionStats = mutableStateOf(
+        ConnectionStats(
+            packets = 0,
+            errors = 0,
+            fps = 0
+        )
+    )
+    val connectionStats: State<ConnectionStats> = _connectionStats
 
-    private val connector = NikonZConnector { state ->
-
-        Log.d(TAG, "STATE = $state")
+    // ---------------------------
+    // CONNECTOR
+    // ---------------------------
+    private val connector = NikonZConnector { newState ->
+        _connectionState.value = newState
+        addLog("STATE -> $newState")
     }
 
-    // =========================================================
-    // EXPOSED
-    // =========================================================
+    val liveViewFrames = connector.liveViewFrames
 
-    val logs: StateFlow<List<String>>
-        get() = connector.logs
-
-    val connectionStats: StateFlow<String>
-        get() = connector.connectionStats
-
-    // =========================================================
-    // START
-    // =========================================================
-
+    // ---------------------------
+    // START DISCOVERY
+    // ---------------------------
     fun startDiscovery(context: Context) {
+        if (_connectionState.value == ConnectionState.SEARCHING) return
 
-        if (connected) {
-
-            Log.d(TAG, "Already connected")
-            return
+        scope.launch {
+            addLog("startDiscovery()")
+            connector.connect(context)
         }
-
-        connected = true
-
-        Log.d(TAG, "startDiscovery(context)")
-
-        connector.connect(context)
     }
 
-    // =========================================================
-    // DIRECT CONNECT
-    // =========================================================
-
-    fun connectDirectly(
-        context: Context,
-        device: UsbDevice
-    ) {
-
-        startDiscovery(context)
+    // ---------------------------
+    // DIRECT USB CONNECT
+    // ---------------------------
+    fun connectDirectly(context: Context, device: UsbDevice) {
+        scope.launch {
+            addLog("connectDirectly(${device.deviceName})")
+            connector.connect(context)
+        }
     }
 
-    // =========================================================
+    // ---------------------------
     // DISCONNECT
-    // =========================================================
-
+    // ---------------------------
     fun disconnect() {
+        scope.launch {
+            addLog("disconnect()")
+            connector.disconnect()
+            _connectionState.value = ConnectionState.DISCONNECTED
+        }
+    }
 
-        connected = false
-
-        connector.disconnect()
+    // ---------------------------
+    // LOG SYSTEM
+    // ---------------------------
+    private fun addLog(msg: String) {
+        Log.d("NikonZPilot", msg)
+        _logs.value = (_logs.value + msg).takeLast(200)
     }
 }
+
+// =====================================================
+// GLOBAL INSTANCE
+// =====================================================
+val cameraManager = NikonCameraManager()
+
+// =====================================================
+// STATS MODEL (FIX MISSING CLASS)
+// =====================================================
+data class ConnectionStats(
+    val packets: Int = 0,
+    val errors: Int = 0,
+    val fps: Int = 0
+)
